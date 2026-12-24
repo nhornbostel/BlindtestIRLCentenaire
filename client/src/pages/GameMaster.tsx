@@ -45,6 +45,22 @@ interface GameMasterProps {
   onNavigate: (path: string) => void;
 }
 
+function getOrCreateGmToken(): string {
+  const storageKey = 'blindtest_gm_device_token';
+  try {
+    const existing = localStorage.getItem(storageKey);
+    if (existing) return existing;
+    const created =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `gm-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+    localStorage.setItem(storageKey, created);
+    return created;
+  } catch {
+    return `gm-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+  }
+}
+
 export const GameMaster: React.FC<GameMasterProps> = ({ code, onNavigate }) => {
   const [state, setState] = useState<RoomState | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -70,14 +86,15 @@ export const GameMaster: React.FC<GameMasterProps> = ({ code, onNavigate }) => {
   const [previewPlayingId, setPreviewPlayingId] = useState<string | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
 
-  // Connect to room as GM
+  // Connect to room as GM (locked to the first device that claims the GM seat)
   useEffect(() => {
     const socket = getSocket();
+    const gmToken = getOrCreateGmToken();
 
     const join = () => {
       socket.emit(
         'room:join',
-        { code, role: 'gm' },
+        { code, role: 'gm', gmToken },
         (res: { ok: boolean; error?: string }) => {
           if (!res.ok) setError(res.error || 'Partie introuvable');
           else setError(null);
@@ -226,18 +243,31 @@ export const GameMaster: React.FC<GameMasterProps> = ({ code, onNavigate }) => {
   };
 
   if (error) {
+    const isLocked = error.includes('déjà');
     return (
       <div className="min-h-screen flex items-center justify-center p-6">
         <div className="jukebox-card rounded-3xl p-8 max-w-md text-center">
-          <p className="text-4xl mb-3">🎛️</p>
-          <h1 className="font-display text-2xl font-bold text-cream-50 mb-2">Partie introuvable</h1>
+          <p className="text-4xl mb-3">{isLocked ? '🔒' : '🎛️'}</p>
+          <h1 className="font-display text-2xl font-bold text-cream-50 mb-2">
+            {isLocked ? 'Maître du Jeu verrouillé' : 'Partie introuvable'}
+          </h1>
           <p className="text-cream-300/80 text-sm mb-6">{error}</p>
-          <button
-            onClick={() => onNavigate('/')}
-            className="px-5 py-2.5 rounded-xl bg-brass-400 text-vinyl-950 font-bold"
-          >
-            Retour à l’accueil
-          </button>
+          <div className="flex flex-col sm:flex-row gap-2.5 justify-center">
+            {isLocked && (
+              <button
+                onClick={() => onNavigate(`/screen/${code}`)}
+                className="px-5 py-2.5 rounded-xl bg-vinyl-900 border border-brass-400/40 text-cream-100 font-bold"
+              >
+                Voir l’Écran Principal
+              </button>
+            )}
+            <button
+              onClick={() => onNavigate('/')}
+              className="px-5 py-2.5 rounded-xl bg-brass-400 text-vinyl-950 font-bold"
+            >
+              Retour à l’accueil
+            </button>
+          </div>
         </div>
       </div>
     );

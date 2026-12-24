@@ -124,6 +124,7 @@ export interface RoomState {
   };
   screenConnected: boolean;
   gmConnected: boolean;
+  gmClaimed: boolean;
   volume: number; // 0..1
   createdAt: number;
 }

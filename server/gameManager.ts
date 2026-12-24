@@ -34,6 +34,7 @@ interface InternalRoom {
   history: RoundHistoryItem[];
   screenSockets: Set<string>;
   gmSockets: Set<string>;
+  gmOwnerToken: string | null;
 }
 
 const DEFAULT_SETTINGS: GameSettings = {
@@ -78,6 +79,7 @@ export class GameManager {
       tasteBreakdown: [],
       screenConnected: false,
       gmConnected: false,
+      gmClaimed: false,
       volume: 0.85,
       createdAt: Date.now(),
     };
@@ -87,6 +89,7 @@ export class GameManager {
       history: [],
       screenSockets: new Set(),
       gmSockets: new Set(),
+      gmOwnerToken: null,
     });
 
     return state;
@@ -96,17 +99,44 @@ export class GameManager {
     return this.rooms.get(code.toUpperCase());
   }
 
-  joinRole(code: string, role: 'screen' | 'gm', socketId: string): InternalRoom | null {
+  joinRole(
+    code: string,
+    role: 'screen' | 'gm',
+    socketId: string,
+    gmToken?: string
+  ): { ok: true; room: InternalRoom } | { ok: false; error: string } {
     const room = this.getRoom(code);
-    if (!room) return null;
+    if (!room) {
+      return { ok: false, error: `Aucune partie trouvée avec le code "${code}"` };
+    }
+
     if (role === 'screen') {
       room.screenSockets.add(socketId);
     } else {
+      const token = gmToken?.trim() || socketId;
+      if (room.gmOwnerToken && room.gmOwnerToken !== token) {
+        return {
+          ok: false,
+          error:
+            'Un Maître du Jeu contrôle déjà cette partie. Aucun autre appareil ne peut devenir MJ.',
+        };
+      }
+      if (!room.gmOwnerToken) {
+        room.gmOwnerToken = token;
+      }
       room.gmSockets.add(socketId);
     }
+
     room.state.screenConnected = room.screenSockets.size > 0;
     room.state.gmConnected = room.gmSockets.size > 0;
-    return room;
+    room.state.gmClaimed = room.gmOwnerToken !== null;
+    return { ok: true, room };
+  }
+
+  isAuthorizedGm(code: string, socketId: string): boolean {
+    const room = this.getRoom(code);
+    if (!room) return false;
+    return room.gmSockets.has(socketId);
   }
 
   leaveSocket(socketId: string): string[] {

@@ -116,7 +116,7 @@ io.on('connection', (socket) => {
   socket.on(
     'room:join',
     (
-      payload: { code: string; role: 'screen' | 'gm' },
+      payload: { code: string; role: 'screen' | 'gm'; gmToken?: string },
       cb?: (res: { ok: boolean; error?: string }) => void
     ) => {
       const code = (payload?.code || '').toUpperCase().trim();
@@ -126,9 +126,9 @@ io.on('connection', (socket) => {
         return;
       }
 
-      const room = gm.joinRole(code, role, socket.id);
-      if (!room) {
-        cb?.({ ok: false, error: `Aucune partie trouvée avec le code "${code}"` });
+      const result = gm.joinRole(code, role, socket.id, payload?.gmToken);
+      if (!result.ok) {
+        cb?.({ ok: false, error: result.error });
         return;
       }
 
@@ -141,8 +141,9 @@ io.on('connection', (socket) => {
     }
   );
 
-  // GM Actions
+  // GM Actions (strictly restricted to the authorized GM socket)
   socket.on('gm:updateSettings', (payload: { code: string; patch: Partial<GameSettings> }) => {
+    if (!gm.isAuthorizedGm(payload.code, socket.id)) return;
     if (gm.updateSettings(payload.code, payload.patch)) {
       broadcastRoom(payload.code);
     }
@@ -164,6 +165,7 @@ io.on('connection', (socket) => {
         avatar?: string;
       };
     }) => {
+      if (!gm.isAuthorizedGm(payload.code, socket.id)) return;
       if (gm.addPlayer(payload.code, payload.player)) {
         broadcastRoom(payload.code);
       }
@@ -173,6 +175,7 @@ io.on('connection', (socket) => {
   socket.on(
     'gm:updatePlayer',
     (payload: { code: string; playerId: string; patch: Partial<Player> }) => {
+      if (!gm.isAuthorizedGm(payload.code, socket.id)) return;
       if (gm.updatePlayer(payload.code, payload.playerId, payload.patch)) {
         broadcastRoom(payload.code);
       }
@@ -180,18 +183,21 @@ io.on('connection', (socket) => {
   );
 
   socket.on('gm:removePlayer', (payload: { code: string; playerId: string }) => {
+    if (!gm.isAuthorizedGm(payload.code, socket.id)) return;
     if (gm.removePlayer(payload.code, payload.playerId)) {
       broadcastRoom(payload.code);
     }
   });
 
   socket.on('gm:adjustScore', (payload: { code: string; playerId: string; delta: number }) => {
+    if (!gm.isAuthorizedGm(payload.code, socket.id)) return;
     if (gm.adjustScore(payload.code, payload.playerId, payload.delta)) {
       broadcastRoom(payload.code);
     }
   });
 
   socket.on('gm:startGame', async (payload: { code: string }) => {
+    if (!gm.isAuthorizedGm(payload.code, socket.id)) return;
     try {
       await gm.generatePlaylistAndStart(payload.code, () => {
         broadcastRoom(payload.code);
@@ -205,18 +211,21 @@ io.on('connection', (socket) => {
   });
 
   socket.on('gm:playback', (payload: { code: string; action: 'play' | 'pause' | 'restart' }) => {
+    if (!gm.isAuthorizedGm(payload.code, socket.id)) return;
     if (gm.setPlayback(payload.code, payload.action)) {
       broadcastRoom(payload.code);
     }
   });
 
   socket.on('gm:volume', (payload: { code: string; volume: number }) => {
+    if (!gm.isAuthorizedGm(payload.code, socket.id)) return;
     if (gm.setVolume(payload.code, payload.volume)) {
       broadcastRoom(payload.code);
     }
   });
 
   socket.on('gm:revealHint', (payload: { code: string; hint: 'decade' | 'genre' }) => {
+    if (!gm.isAuthorizedGm(payload.code, socket.id)) return;
     if (gm.revealHint(payload.code, payload.hint)) {
       broadcastRoom(payload.code);
     }
@@ -225,6 +234,7 @@ io.on('connection', (socket) => {
   socket.on(
     'gm:award',
     (payload: { code: string; playerId: string; kind: 'artist' | 'title' | 'both' }) => {
+      if (!gm.isAuthorizedGm(payload.code, socket.id)) return;
       if (gm.awardPoint(payload.code, payload.playerId, payload.kind)) {
         broadcastRoom(payload.code);
       }
@@ -232,36 +242,42 @@ io.on('connection', (socket) => {
   );
 
   socket.on('gm:undoRound', (payload: { code: string }) => {
+    if (!gm.isAuthorizedGm(payload.code, socket.id)) return;
     if (gm.undoRoundAwards(payload.code)) {
       broadcastRoom(payload.code);
     }
   });
 
   socket.on('gm:revealRound', (payload: { code: string }) => {
+    if (!gm.isAuthorizedGm(payload.code, socket.id)) return;
     if (gm.revealCurrentRound(payload.code)) {
       broadcastRoom(payload.code);
     }
   });
 
   socket.on('gm:nextRound', (payload: { code: string }) => {
+    if (!gm.isAuthorizedGm(payload.code, socket.id)) return;
     if (gm.nextRound(payload.code)) {
       broadcastRoom(payload.code);
     }
   });
 
   socket.on('gm:jumpToRound', (payload: { code: string; index: number }) => {
+    if (!gm.isAuthorizedGm(payload.code, socket.id)) return;
     if (gm.jumpToRound(payload.code, payload.index)) {
       broadcastRoom(payload.code);
     }
   });
 
   socket.on('gm:finishGame', (payload: { code: string }) => {
+    if (!gm.isAuthorizedGm(payload.code, socket.id)) return;
     if (gm.finishGame(payload.code)) {
       broadcastRoom(payload.code);
     }
   });
 
   socket.on('gm:backToLobby', (payload: { code: string }) => {
+    if (!gm.isAuthorizedGm(payload.code, socket.id)) return;
     if (gm.backToLobby(payload.code)) {
       broadcastRoom(payload.code);
     }
@@ -270,6 +286,7 @@ io.on('connection', (socket) => {
   socket.on(
     'gm:addTrack',
     (payload: { code: string; track: Track; insertNext?: boolean }) => {
+      if (!gm.isAuthorizedGm(payload.code, socket.id)) return;
       if (gm.addTrackToPlaylist(payload.code, payload.track, payload.insertNext ?? true)) {
         broadcastRoom(payload.code);
       }
@@ -277,6 +294,7 @@ io.on('connection', (socket) => {
   );
 
   socket.on('gm:removeTrack', (payload: { code: string; trackId: string }) => {
+    if (!gm.isAuthorizedGm(payload.code, socket.id)) return;
     if (gm.removeTrackFromPlaylist(payload.code, payload.trackId)) {
       broadcastRoom(payload.code);
     }

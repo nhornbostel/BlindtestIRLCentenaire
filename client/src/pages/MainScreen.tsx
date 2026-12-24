@@ -343,26 +343,40 @@ export const MainScreen: React.FC<MainScreenProps> = ({ code, onNavigate }) => {
               {state.code}
             </div>
 
-            {qrDataUrl && (
-              <div className="p-3 rounded-2xl bg-cream-50 shadow-xl mb-4">
-                <img src={qrDataUrl} alt="QR Code Maître du Jeu" className="w-48 h-48" />
+            {state.gmClaimed ? (
+              <div className="w-full py-6 px-4 rounded-2xl bg-jukebox-mint/10 border border-jukebox-mint/35 mb-4">
+                <p className="text-3xl mb-2">🔒</p>
+                <p className="font-display text-lg font-bold text-jukebox-mint">
+                  {state.gmConnected ? 'Maître du Jeu connecté' : 'Maître du Jeu attribué'}
+                </p>
+                <p className="text-xs text-cream-200/75 mt-1">
+                  L’accès MJ est verrouillé sur un seul appareil pour cette partie.
+                </p>
               </div>
+            ) : (
+              <>
+                {qrDataUrl && (
+                  <div className="p-3 rounded-2xl bg-cream-50 shadow-xl mb-4">
+                    <img src={qrDataUrl} alt="QR Code Maître du Jeu" className="w-48 h-48" />
+                  </div>
+                )}
+
+                <p className="text-sm text-cream-200/80 mb-3">
+                  Scannez ce QR Code depuis le smartphone du Maître du Jeu pour prendre le contrôle (verrouillé au premier connecté).
+                </p>
+
+                <a
+                  href={`/gm/${state.code}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  className="inline-flex items-center gap-1.5 text-xs font-mono text-brass-300 hover:underline break-all"
+                >
+                  {gmJoinUrl || `/gm/${state.code}`}
+                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                </a>
+              </>
             )}
-
-            <p className="text-sm text-cream-200/80 mb-3">
-              Scannez ce QR Code depuis un smartphone (même Wi-Fi) ou ouvrez la console MJ pour inscrire les joueurs.
-            </p>
-
-            <a
-              href={`/gm/${state.code}`}
-              target="_blank"
-              rel="noreferrer"
-              onClick={(e) => e.stopPropagation()}
-              className="inline-flex items-center gap-1.5 text-xs font-mono text-brass-300 hover:underline break-all"
-            >
-              {gmJoinUrl || `/gm/${state.code}`}
-              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-            </a>
           </div>
 
           {/* Right: Live Roster + Weighted Taste DNA */}
