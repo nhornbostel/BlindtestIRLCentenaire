@@ -56,12 +56,31 @@ const VOCAL_JUNK_REGEX =
   /\b(karaoke|karaoké|tribute|instrumental|cover|lullaby|berceuse|ringtone|8-bit|8 bit|piano version|music box|backing track|made famous|originally performed|sped up|slowed|reverb|lo-fi|lofi|8d audio|nightcore|medley|megamix|workout mix)\b/i;
 
 const INSTRUMENTAL_GENRE_JUNK_REGEX =
-  /\b(karaoke|karaoké|lullaby|berceuse|ringtone|music box|sped up|slowed|8d audio|nightcore|workout mix|sleep music|study beats)\b/i;
+  /\b(karaoke|karaoké|lullaby|berceuse|ringtone|music box|sped up|slowed|8d audio|nightcore|workout mix|sleep music|study beats|remix)\b/i;
 
 const PLAYLIST_JUNK_REGEX =
   /\b(karaoke|karaoké|instrumental|lullaby|berceuse|sleep|dormir|study|lo-fi|lofi|sped up|slowed|nightcore|workout|fitness|cover|tribute|remix)\b/i;
 
 const INSTRUMENTAL_OK_GENRES = new Set<MusicGenreId>(['classique', 'films_series', 'jeux_video']);
+const MAIN_THEME_ONLY_GENRES = new Set<MusicGenreId>(['films_series', 'jeux_video']);
+
+const MAIN_THEME_KEYWORD_REGEX =
+  /\b(main\s*theme|main\s*title|theme\s*(from|of|song)|opening(\s*theme|\s*title)?|g[eé]n[eé]rique|title\s*(theme|screen)|overture|ouverture|intro\s*theme|(?<!\b(love|battle|boss|ending|sad|chase|credit|credits|victory|menu|shop|sleep|calm|night|dark|character|lily's|leia's|luke's|yoda's)\s)\btheme\b)\b/i;
+
+const SUB_THEME_EXCLUDE_REGEX =
+  /\b(love\s*theme|battle\s*theme|boss\s*theme|ending\s*theme|end\s*theme|sad\s*theme|chase\s*theme|victory\s*theme|death\s*theme|shop\s*theme|sleep\s*theme|lily's\s*theme)\b/i;
+
+const ALBUM_JUNK_REGEX =
+  /\b(lofi|lo-fi|karaoke|karaok[eé]|8-bit|8 bit|music\s*box|lullaby|berceuse|sleep|study|relax|workout|piano\s*covers?|guitar\s*covers?|tribute\s*to)\b/i;
+
+const OST_FILLER_REGEX =
+  /\b(reprise|variation|interlude|cutscene|epilogue|ambient|dialogue|bonus\s*track|demo|part\s*[2-9]|pt\.?\s*[2-9]|act\s*[2-9]|scene\s*\d+|level\s*[2-9]|stage\s*[2-9]|dungeon|cave|shop|game\s*over|unused|alt(ernate)?\s*version|medley|inspired\s*by)\b/i;
+
+const MAIN_THEME_PLAYLIST_EXCLUDE_REGEX =
+  /\b(fifa|gta\s*radio|nba\s*2k|madden|nhl|need\s*for\s*speed|tony\s*hawk|cyberpunk\s*radio|forza|rocket\s*league|fortnite|tiktok|workout|gym|study|sleep|lofi|lo-fi|chill)\b/i;
+
+const MAIN_THEME_PLAYLIST_BONUS_REGEX =
+  /\b(theme|th[eè]me|main|g[eé]n[eé]rique|opening|ost|score|orchestra|symphony|culte|iconic|famous|best|classic)\b/i;
 
 async function fetchJson<T>(url: string, timeoutMs = 6500): Promise<T | null> {
   const controller = new AbortController();
@@ -81,10 +100,15 @@ async function fetchJson<T>(url: string, timeoutMs = 6500): Promise<T | null> {
 }
 
 function cleanTitle(raw: string): string {
-  const cleaned = raw
+  let cleaned = raw
     .replace(/\s*[-–]\s*(\d{4}\s*)?(remaster(ed)?|radio edit|single version|album version|original mix).*$/i, '')
     .replace(/\s*\((remaster(ed)?[^)]*|radio edit|album version|original[^)]*|from\s+["'][^"']+["'])\)/gi, '')
     .trim();
+  // Deduplicate "X : X" titles occasionally returned by orchestral compilations
+  const dupParts = cleaned.split(/\s+:\s+/);
+  if (dupParts.length === 2 && dupParts[0].toLowerCase() === dupParts[1].toLowerCase()) {
+    cleaned = dupParts[0].trim();
+  }
   return cleaned.length > 0 && cleaned.length < 85 ? cleaned : raw.trim();
 }
 
@@ -214,11 +238,11 @@ function buildDiscoveryQueries(genre: MusicGenreId, decade: DecadeId): string[] 
       ];
     case 'films_series':
       return [
-        `best movie soundtracks`,
-        `musiques de films cultes`,
-        `hans zimmer john williams`,
+        `movie main theme`,
         `tv series theme songs`,
-        `iconic film soundtracks`,
+        `génériques séries tv`,
+        `film theme orchestra`,
+        `main title soundtrack`,
       ];
     case 'dessins_animes':
       return [
@@ -230,11 +254,11 @@ function buildDiscoveryQueries(genre: MusicGenreId, decade: DecadeId): string[] 
       ];
     case 'jeux_video':
       return [
-        `video game soundtracks`,
-        `best video game music`,
-        `zelda mario final fantasy`,
-        `video game ost`,
-        `nintendo skyrim witcher ost`,
+        `video game main theme`,
+        `video game themes orchestra`,
+        `zelda mario halo theme`,
+        `famous video game themes`,
+        `video game main title`,
       ];
     case 'reggae':
       return [
@@ -271,18 +295,29 @@ function buildDiscoveryQueries(genre: MusicGenreId, decade: DecadeId): string[] 
   }
 }
 
-function isJunkTrack(genre: MusicGenreId, artist: string, title: string): boolean {
+function isJunkTrack(genre: MusicGenreId, artist: string, title: string, album?: string): boolean {
   const rx = INSTRUMENTAL_OK_GENRES.has(genre) ? INSTRUMENTAL_GENRE_JUNK_REGEX : VOCAL_JUNK_REGEX;
   if (rx.test(title) || rx.test(artist)) return true;
+  if (album && ALBUM_JUNK_REGEX.test(album)) return true;
+  if (MAIN_THEME_ONLY_GENRES.has(genre) && (OST_FILLER_REGEX.test(title) || SUB_THEME_EXCLUDE_REGEX.test(title))) {
+    return true;
+  }
   if (!INSTRUMENTAL_OK_GENRES.has(genre) && /\b(live at|live in|concert|acoustic version)\b/i.test(title)) {
     return true;
   }
   return false;
 }
 
+function isMainThemeCandidate(genre: MusicGenreId, c: DiscoveredCandidate): boolean {
+  if (!MAIN_THEME_ONLY_GENRES.has(genre)) return true;
+  if (SUB_THEME_EXCLUDE_REGEX.test(c.title)) return false;
+  // Strictly require an explicit main theme / main title / opening / générique / overture marker in title!
+  return MAIN_THEME_KEYWORD_REGEX.test(c.title);
+}
+
 function addCandidate(pool: BucketPool, genre: MusicGenreId, c: DiscoveredCandidate) {
   if (!c.previewUrl || !c.artist || !c.title) return;
-  if (isJunkTrack(genre, c.artist, c.title)) return;
+  if (isJunkTrack(genre, c.artist, c.title, c.album)) return;
   const cleaned = cleanTitle(c.title);
   const key = makeTrackKey(c.artist, cleaned);
   if (!key || pool.seenKeys.has(key)) return;
@@ -321,18 +356,27 @@ async function populateBucketPool(
       pl.id &&
       (pl.nb_tracks ?? 0) >= 12 &&
       !pool.fetchedPlaylistIds.has(pl.id) &&
-      (INSTRUMENTAL_OK_GENRES.has(genre) || !PLAYLIST_JUNK_REGEX.test(pl.title || ''))
+      (INSTRUMENTAL_OK_GENRES.has(genre) || !PLAYLIST_JUNK_REGEX.test(pl.title || '')) &&
+      (!MAIN_THEME_ONLY_GENRES.has(genre) || !MAIN_THEME_PLAYLIST_EXCLUDE_REGEX.test(pl.title || ''))
   );
 
-  // Deduplicate playlists, prefer larger curated playlists (30..300 tracks), pick up to 3 in parallel
+  // Deduplicate playlists; for main-theme genres prefer playlists explicitly focused on themes/openings/classics
+  const sortedPlaylists = MAIN_THEME_ONLY_GENRES.has(genre)
+    ? [...rawPlaylists].sort((a, b) => {
+        const aScore = MAIN_THEME_PLAYLIST_BONUS_REGEX.test(a.title || '') ? 1 : 0;
+        const bScore = MAIN_THEME_PLAYLIST_BONUS_REGEX.test(b.title || '') ? 1 : 0;
+        return bScore - aScore;
+      })
+    : rawPlaylists;
+
   const uniquePlaylists: DeezerPlaylistItem[] = [];
   const seenPl = new Set<number>();
-  for (const pl of rawPlaylists) {
+  for (const pl of sortedPlaylists) {
     if (!seenPl.has(pl.id)) {
       seenPl.add(pl.id);
       uniquePlaylists.push(pl);
     }
-    if (uniquePlaylists.length >= 3) break;
+    if (uniquePlaylists.length >= 4) break;
   }
 
   const trackFetches = uniquePlaylists.map((pl) => {
@@ -347,7 +391,7 @@ async function populateBucketPool(
   for (const list of plTrackLists) {
     for (const t of list?.data || []) {
       if (!t.preview || !t.artist?.name) continue;
-      addCandidate(pool, genre, {
+      const cand: DiscoveredCandidate = {
         title: t.title_short || t.title,
         artist: t.artist.name,
         album: t.album?.title,
@@ -355,18 +399,20 @@ async function populateBucketPool(
         artworkUrl: t.album?.cover_xl || t.album?.cover_big || t.album?.cover_medium || '',
         source: 'deezer',
         rank: t.rank ?? 250_000,
-      });
+      };
+      if (MAIN_THEME_ONLY_GENRES.has(genre) && !isMainThemeCandidate(genre, cand)) continue;
+      addCandidate(pool, genre, cand);
     }
   }
 
-  // Fallback 1: direct Deezer track search (RANKING order) if playlists yielded < 20 tracks
-  if (pool.candidates.length < 20) {
+  // Also run targeted direct Deezer track search for main-theme genres (or fallback if < 20 tracks)
+  if (MAIN_THEME_ONLY_GENRES.has(genre) || pool.candidates.length < 20) {
     const direct = await fetchJson<{ data?: DeezerTrackItem[] }>(
       `https://api.deezer.com/search?q=${encodeURIComponent(q1)}&order=RANKING&limit=50`
     );
     for (const t of direct?.data || []) {
       if (!t.preview || !t.artist?.name) continue;
-      addCandidate(pool, genre, {
+      const cand: DiscoveredCandidate = {
         title: t.title_short || t.title,
         artist: t.artist.name,
         album: t.album?.title,
@@ -374,7 +420,9 @@ async function populateBucketPool(
         artworkUrl: t.album?.cover_xl || t.album?.cover_big || t.album?.cover_medium || '',
         source: 'deezer',
         rank: t.rank ?? 250_000,
-      });
+      };
+      if (MAIN_THEME_ONLY_GENRES.has(genre) && !isMainThemeCandidate(genre, cand)) continue;
+      addCandidate(pool, genre, cand);
     }
   }
 
@@ -459,11 +507,17 @@ export async function discoverTrackForBucket(
     await populateBucketPool(genre, decade, pool);
   }
 
-  const unused = pool.candidates.filter(
+  const unusedRaw = pool.candidates.filter(
     (c) => !options.usedTrackKeys.has(makeTrackKey(c.artist, c.title))
   );
 
-  if (unused.length === 0) return null;
+  if (unusedRaw.length === 0) return null;
+
+  // For films/series & video games, restrict strictly to main themes / iconic signature themes whenever available
+  const mainThemeOnly = MAIN_THEME_ONLY_GENRES.has(genre)
+    ? unusedRaw.filter((c) => isMainThemeCandidate(genre, c))
+    : unusedRaw;
+  const unused = mainThemeOnly.length > 0 ? mainThemeOnly : unusedRaw;
 
   // Prefer artists not played back-to-back and not over-represented in this game
   const preferred = unused.filter((c) => {
@@ -474,11 +528,18 @@ export async function discoverTrackForBucket(
 
   const selectionPool = preferred.length > 0 ? preferred : unused;
 
-  // Weight each candidate by: persistent appearanceStore weight (0.25^plays * 0.7^artistPlays) * popularity boost
+  // Weight each candidate by: persistent appearanceStore weight * popularity boost * main-theme priority
   const ordered = weightedShuffle(selectionPool, (c) => {
     const historyWeight = appearanceStore.getWeight(c.artist, c.title);
-    const popBoost = 0.45 + 0.55 * Math.min(1, (c.rank || 300_000) / 800_000);
-    return historyWeight * popBoost;
+    const normRank = Math.min(1, (c.rank || 150_000) / 750_000);
+    const popBoost = MAIN_THEME_ONLY_GENRES.has(genre)
+      ? 0.08 + 0.92 * Math.pow(normRank, 1.5)
+      : 0.4 + 0.6 * normRank;
+    const exactMainBoost =
+      MAIN_THEME_ONLY_GENRES.has(genre) && /\b(main\s*theme|main\s*title|g[eé]n[eé]rique|theme\s*from)\b/i.test(c.title)
+        ? 2.2
+        : 1.0;
+    return historyWeight * popBoost * exactMainBoost;
   });
 
   const chosen = ordered[0];
