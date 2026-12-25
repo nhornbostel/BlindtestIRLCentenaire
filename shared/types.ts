@@ -71,6 +71,7 @@ export interface AppearanceSnapshot {
     }
   >;
   artists: Record<string, number>;
+  franchises?: Record<string, number>;
 }
 
 export interface Track {
@@ -86,6 +87,7 @@ export interface Track {
   source: 'itunes' | 'deezer' | 'manual';
   targetReason: string; // e.g., "Variété Française • Années 80" or "Artiste favori de Lucas"
   targetPlayerNames?: string[];
+  franchiseKey?: string; // Canonical movie/series/game franchise for strict dedup
   previousPlays?: number;
   appearanceRate?: number; // Effective selection probability weight in % (100% = never played)
 }

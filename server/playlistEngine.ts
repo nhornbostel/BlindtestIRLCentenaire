@@ -8,7 +8,12 @@ import type {
 } from '../shared/types.js';
 import { DECADES, GENRES, deriveDecadesFromAge } from '../shared/types.js';
 import { searchArtistTopTracks, yearToDecade } from './musicApi.js';
-import { appearanceStore, makeTrackKey, weightedShuffle } from './appearanceStore.js';
+import {
+  appearanceStore,
+  makeTrackKey,
+  normalizeFranchiseKey,
+  weightedShuffle,
+} from './appearanceStore.js';
 import { discoverTrackForBucket } from './dynamicDiscovery.js';
 
 interface WeightedBucket {
@@ -114,6 +119,7 @@ export class DynamicPlaylistSession {
   private players: Player[];
   private buckets: DeficitBucket[];
   private usedTrackKeys = new Set<string>();
+  private usedFranchiseKeys = new Set<string>();
   private usedArtistsCount = new Map<string, number>();
   private lastArtist: string | undefined;
   private lastGenre: MusicGenreId | undefined;
@@ -135,6 +141,9 @@ export class DynamicPlaylistSession {
 
   registerExistingTrack(track: Track) {
     this.usedTrackKeys.add(makeTrackKey(track.artist, track.title));
+    if (track.franchiseKey) {
+      this.usedFranchiseKeys.add(normalizeFranchiseKey(track.franchiseKey));
+    }
     const aKey = track.artist.toLowerCase();
     this.usedArtistsCount.set(aKey, (this.usedArtistsCount.get(aKey) || 0) + 1);
     this.lastArtist = track.artist;
@@ -202,6 +211,7 @@ export class DynamicPlaylistSession {
     for (const bucket of tryOrder) {
       const track = await discoverTrackForBucket(bucket.genre, bucket.decade, {
         usedTrackKeys: this.usedTrackKeys,
+        usedFranchiseKeys: this.usedFranchiseKeys,
         usedArtistsCount: this.usedArtistsCount,
         lastArtist: this.lastArtist,
         targetPlayerNames: bucket.playerNames,
@@ -226,7 +236,11 @@ export class DynamicPlaylistSession {
     );
     if (unused.length === 0) return null;
 
-    const picked = weightedShuffle(unused, (f) =>
+    const unplayed = unused.filter(
+      (f) => appearanceStore.getTrackPlayCount(f.artist, f.title) === 0
+    );
+    const pool = unplayed.length > 0 ? unplayed : unused;
+    const picked = weightedShuffle(pool, (f) =>
       appearanceStore.getWeight(f.artist, f.title)
     )[0];
     if (!picked) return null;

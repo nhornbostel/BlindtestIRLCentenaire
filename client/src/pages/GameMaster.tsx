@@ -746,7 +746,7 @@ export const GameMaster: React.FC<GameMasterProps> = ({ code, onNavigate }) => {
                       ? 'musiques déjà citées'
                       : 'musique déjà citée'}{' '}
                     <span className="text-cream-300/65">
-                      (probabilité réduite ×0,25 à chaque passage)
+                      (priorité stricte aux inédits, probabilité réduite ×0,15 par passage)
                     </span>
                   </span>
                 </div>
@@ -764,7 +764,7 @@ export const GameMaster: React.FC<GameMasterProps> = ({ code, onNavigate }) => {
                       <button
                         type="button"
                         onClick={() => {
-                          saveAppearanceSnapshot({ tracks: {}, artists: {} });
+                          saveAppearanceSnapshot({ tracks: {}, artists: {}, franchises: {} });
                           socket.emit('gm:resetAppearanceHistory', { code });
                           setShowAppearanceList(false);
                         }}

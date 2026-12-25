@@ -1,8 +1,14 @@
 import crypto from 'crypto';
 import type { DecadeId, MusicGenreId, Track } from '../shared/types.js';
 import { DECADES, GENRES } from '../shared/types.js';
-import { appearanceStore, makeTrackKey, weightedShuffle } from './appearanceStore.js';
+import {
+  appearanceStore,
+  makeTrackKey,
+  normalizeFranchiseKey,
+  weightedShuffle,
+} from './appearanceStore.js';
 import { yearToDecade } from './musicApi.js';
+import { discoverDedicatedMainTheme } from './mediaThemesApi.js';
 
 interface DeezerPlaylistItem {
   id: number;
@@ -467,11 +473,23 @@ export async function discoverTrackForBucket(
   decade: DecadeId,
   options: {
     usedTrackKeys: Set<string>;
+    usedFranchiseKeys: Set<string>;
     usedArtistsCount: Map<string, number>;
     lastArtist?: string;
     targetPlayerNames?: string[];
   }
 ): Promise<Track | null> {
+  // Use dedicated entertainment APIs (TVMaze + SteamSpy + Wikipedia + iTunes Soundtrack verification)
+  // for Films/Séries and Jeux Vidéo so ONLY genuine Main Themes appear (zero rock/pop leaks, zero duplicate seasons)!
+  if (genre === 'jeux_video' || genre === 'films_series') {
+    const dedicated = await discoverDedicatedMainTheme(genre, decade, {
+      usedTrackKeys: options.usedTrackKeys,
+      usedFranchiseKeys: options.usedFranchiseKeys,
+      targetPlayerNames: options.targetPlayerNames,
+    });
+    if (dedicated) return dedicated;
+  }
+
   const meta = GENRES.find((g) => g.id === genre);
   const poolKey = meta?.timeless ? `${genre}::timeless` : `${genre}::${decade}`;
   let pool = bucketPools.get(poolKey);
@@ -493,53 +511,62 @@ export async function discoverTrackForBucket(
     bucketPools.set(poolKey, pool);
   }
 
-  const countUnused = () =>
-    pool!.candidates.filter((c) => !options.usedTrackKeys.has(makeTrackKey(c.artist, c.title)))
-      .length;
+  const getUnused = () =>
+    pool!.candidates.filter((c) => {
+      if (options.usedTrackKeys.has(makeTrackKey(c.artist, c.title))) return false;
+      if (MAIN_THEME_ONLY_GENRES.has(genre) && options.usedFranchiseKeys.has(normalizeFranchiseKey(c.album || c.title))) {
+        return false;
+      }
+      return true;
+    });
 
-  // Populate or top-up the pool from live Deezer/iTunes APIs if running low
-  if (countUnused() < 12) {
+  const countUnplayedUnused = () =>
+    getUnused().filter((c) => appearanceStore.getTrackPlayCount(c.artist, c.title) === 0).length;
+
+  // Populate or fetch MORE playlists whenever unplayed tracks in this bucket drop below 10!
+  if (countUnplayedUnused() < 10) {
     await populateBucketPool(genre, decade, pool);
   }
 
-  // If still empty (e.g. rare decade/genre combo), fetch once more with next query variant
-  if (countUnused() === 0) {
+  // Try one extra query batch if still empty
+  if (getUnused().length === 0) {
     await populateBucketPool(genre, decade, pool);
   }
 
-  const unusedRaw = pool.candidates.filter(
-    (c) => !options.usedTrackKeys.has(makeTrackKey(c.artist, c.title))
-  );
-
+  const unusedRaw = getUnused();
   if (unusedRaw.length === 0) return null;
 
-  // For films/series & video games, restrict strictly to main themes / iconic signature themes whenever available
-  const mainThemeOnly = MAIN_THEME_ONLY_GENRES.has(genre)
+  // For films/series & video games fallback, keep strict main-theme filter
+  const filteredByGenre = MAIN_THEME_ONLY_GENRES.has(genre)
     ? unusedRaw.filter((c) => isMainThemeCandidate(genre, c))
     : unusedRaw;
-  const unused = mainThemeOnly.length > 0 ? mainThemeOnly : unusedRaw;
+  const unused = filteredByGenre.length > 0 ? filteredByGenre : unusedRaw;
+
+  // STRICT TIER 1 (never-played tracks) BEFORE TIER 2 (already-played tracks)!
+  // This guarantees a previously played famous track can NEVER keep winning over unplayed songs.
+  const unplayedTier = unused.filter(
+    (c) => appearanceStore.getTrackPlayCount(c.artist, c.title) === 0
+  );
+  const tierPool = unplayedTier.length > 0 ? unplayedTier : unused;
 
   // Prefer artists not played back-to-back and not over-represented in this game
-  const preferred = unused.filter((c) => {
+  const preferred = tierPool.filter((c) => {
     const aLower = c.artist.toLowerCase();
     if (options.lastArtist && aLower === options.lastArtist.toLowerCase()) return false;
     return (options.usedArtistsCount.get(aLower) ?? 0) < 2;
   });
 
-  const selectionPool = preferred.length > 0 ? preferred : unused;
+  const selectionPool = preferred.length > 0 ? preferred : tierPool;
 
-  // Weight each candidate by: persistent appearanceStore weight * popularity boost * main-theme priority
+  // Weight each candidate: appearanceStore strictly dominates; popularity is a gentle tie-breaker (0.7..1.0)
   const ordered = weightedShuffle(selectionPool, (c) => {
     const historyWeight = appearanceStore.getWeight(c.artist, c.title);
-    const normRank = Math.min(1, (c.rank || 150_000) / 750_000);
-    const popBoost = MAIN_THEME_ONLY_GENRES.has(genre)
-      ? 0.08 + 0.92 * Math.pow(normRank, 1.5)
-      : 0.4 + 0.6 * normRank;
-    const exactMainBoost =
-      MAIN_THEME_ONLY_GENRES.has(genre) && /\b(main\s*theme|main\s*title|g[eé]n[eé]rique|theme\s*from)\b/i.test(c.title)
-        ? 2.2
-        : 1.0;
-    return historyWeight * popBoost * exactMainBoost;
+    const normRank = Math.min(1, (c.rank || 250_000) / 800_000);
+    const popTieBreaker = 0.7 + 0.3 * normRank;
+    // Extra cooldown penalty if played very recently (< 30 min) and we fell through to Tier 2
+    const lastPlayed = appearanceStore.getLastPlayedAt(c.artist, c.title);
+    const recentCooldown = lastPlayed > 0 && Date.now() - lastPlayed < 30 * 60 * 1000 ? 0.15 : 1.0;
+    return historyWeight * popTieBreaker * recentCooldown;
   });
 
   const chosen = ordered[0];
@@ -556,6 +583,9 @@ export async function discoverTrackForBucket(
     previewUrl: chosen.previewUrl,
     artworkUrl: chosen.artworkUrl,
     source: chosen.source,
+    franchiseKey: MAIN_THEME_ONLY_GENRES.has(genre)
+      ? normalizeFranchiseKey(chosen.album || chosen.title)
+      : undefined,
     targetReason: formatBucketReason(genre, decade),
     targetPlayerNames: options.targetPlayerNames,
     previousPlays: appearanceStore.getTrackPlayCount(chosen.artist, chosen.title),

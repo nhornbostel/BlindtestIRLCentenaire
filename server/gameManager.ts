@@ -235,7 +235,7 @@ export class GameManager {
     if (room.countedRounds.has(track.id)) return;
 
     room.countedRounds.add(track.id);
-    appearanceStore.recordPlay(track.artist, track.title);
+    appearanceStore.recordPlay(track.artist, track.title, track.franchiseKey);
     room.state.appearanceStats = appearanceStore.getStats();
   }
 
@@ -503,12 +503,15 @@ export class GameManager {
     if (action === 'play') {
       round.isPlaying = true;
       round.audioStartedAt = Date.now();
+      // Record appearance as soon as the track is played in a round so it immediately decays for future games!
+      this.recordRoundAppearance(room);
     } else if (action === 'pause') {
       round.isPlaying = false;
     } else if (action === 'restart') {
       round.isPlaying = true;
       round.audioStartedAt = Date.now();
       round.audioSeekSeq += 1;
+      this.recordRoundAppearance(room);
     }
     return room.state;
   }
@@ -784,6 +787,9 @@ export class GameManager {
     const room = this.getRoom(code);
     if (!room) return null;
     if (index < 0 || index >= room.state.playlist.length) return null;
+    if (room.state.currentRound && (room.state.currentRound.isPlaying || room.state.currentRound.revealed)) {
+      this.recordRoundAppearance(room);
+    }
     room.state.phase = 'playing';
     room.state.currentRound = this.createRoundState(index, room.state.playlist[index].id);
     return room.state;
@@ -792,6 +798,9 @@ export class GameManager {
   finishGame(code: string): RoomState | null {
     const room = this.getRoom(code);
     if (!room) return null;
+    if (room.state.currentRound && (room.state.currentRound.isPlaying || room.state.currentRound.revealed)) {
+      this.recordRoundAppearance(room);
+    }
     room.state.phase = 'finished';
     room.state.currentRound = null;
     return room.state;
@@ -800,6 +809,9 @@ export class GameManager {
   backToLobby(code: string): RoomState | null {
     const room = this.getRoom(code);
     if (!room) return null;
+    if (room.state.currentRound && (room.state.currentRound.isPlaying || room.state.currentRound.revealed)) {
+      this.recordRoundAppearance(room);
+    }
     room.state.phase = 'lobby';
     room.state.currentRound = null;
     room.state.tasteBreakdown = computeTasteBreakdown(
