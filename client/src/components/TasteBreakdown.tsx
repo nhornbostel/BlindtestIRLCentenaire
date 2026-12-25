@@ -4,9 +4,14 @@ import { DECADES, GENRES, type TasteBucketSummary } from '@shared/types';
 interface TasteBreakdownProps {
   buckets: TasteBucketSummary[];
   compact?: boolean;
+  infiniteMode?: boolean;
 }
 
-export const TasteBreakdown: React.FC<TasteBreakdownProps> = ({ buckets, compact = false }) => {
+export const TasteBreakdown: React.FC<TasteBreakdownProps> = ({
+  buckets,
+  compact = false,
+  infiniteMode = false,
+}) => {
   if (buckets.length === 0) return null;
 
   return (
@@ -51,7 +56,7 @@ export const TasteBreakdown: React.FC<TasteBreakdownProps> = ({ buckets, compact
               </div>
               <div className="flex items-center gap-1.5 shrink-0 font-mono">
                 <span className="text-brass-300 font-bold">{b.percentage}%</span>
-                <span className="text-cream-300/60">({b.plannedTracks})</span>
+                {!infiniteMode && <span className="text-cream-300/60">({b.plannedTracks})</span>}
               </div>
             </div>
           );

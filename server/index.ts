@@ -286,9 +286,20 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('gm:nextRound', (payload: { code: string }) => {
+  socket.on('gm:nextRound', async (payload: { code: string }) => {
     if (!gm.isAuthorizedGm(payload.code, socket.id)) return;
-    if (gm.nextRound(payload.code)) {
+    if (
+      await gm.nextRound(payload.code, () => {
+        broadcastRoom(payload.code);
+      })
+    ) {
+      broadcastRoom(payload.code);
+    }
+  });
+
+  socket.on('gm:generateExtraTrack', async (payload: { code: string }) => {
+    if (!gm.isAuthorizedGm(payload.code, socket.id)) return;
+    if (await gm.generateExtraTrack(payload.code)) {
       broadcastRoom(payload.code);
     }
   });

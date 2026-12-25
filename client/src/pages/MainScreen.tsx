@@ -294,7 +294,9 @@ export const MainScreen: React.FC<MainScreenProps> = ({ code, onNavigate }) => {
         <div className="flex items-center gap-2.5">
           {state.phase === 'playing' && round && (
             <div className="px-4 py-2 rounded-2xl jukebox-card font-mono text-sm font-bold text-brass-300">
-              Manche {round.index + 1} / {state.totalTracks}
+              {state.settings.infiniteMode
+                ? `Manche #${round.index + 1} • ∞`
+                : `Manche ${round.index + 1} / ${state.totalTracks}`}
             </div>
           )}
 
@@ -390,7 +392,9 @@ export const MainScreen: React.FC<MainScreenProps> = ({ code, onNavigate }) => {
                   </h2>
                 </div>
                 <span className="text-xs font-mono text-cream-300/70">
-                  {state.settings.totalRounds} manches prévues
+                  {state.settings.infiniteMode
+                    ? 'Mode Infini (génération continue)'
+                    : `${state.settings.totalRounds} manches prévues`}
                 </span>
               </div>
 
@@ -473,7 +477,10 @@ export const MainScreen: React.FC<MainScreenProps> = ({ code, onNavigate }) => {
                     ADN Musical de la Soirée (Répartition Pondérée)
                   </h3>
                 </div>
-                <TasteBreakdown buckets={state.tasteBreakdown} />
+                <TasteBreakdown
+                  buckets={state.tasteBreakdown}
+                  infiniteMode={state.settings.infiniteMode}
+                />
               </div>
             )}
           </div>

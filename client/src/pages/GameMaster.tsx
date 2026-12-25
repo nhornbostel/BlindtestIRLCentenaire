@@ -619,10 +619,16 @@ export const GameMaster: React.FC<GameMasterProps> = ({ code, onNavigate }) => {
                   Dosage Proportionnel de la Playlist
                 </h3>
                 <span className="font-mono text-xs text-brass-300">
-                  {state.settings.totalRounds} titres
+                  {state.settings.infiniteMode
+                    ? '∞ Mode Infini'
+                    : `${state.settings.totalRounds} titres`}
                 </span>
               </div>
-              <TasteBreakdown buckets={state.tasteBreakdown} compact />
+              <TasteBreakdown
+                buckets={state.tasteBreakdown}
+                compact
+                infiniteMode={state.settings.infiniteMode}
+              />
             </div>
           )}
 
@@ -639,15 +645,23 @@ export const GameMaster: React.FC<GameMasterProps> = ({ code, onNavigate }) => {
                   Manches
                 </label>
                 <select
-                  value={state.settings.totalRounds}
-                  onChange={(e) =>
-                    socket.emit('gm:updateSettings', {
-                      code,
-                      patch: { totalRounds: Number(e.target.value) },
-                    })
-                  }
+                  value={state.settings.infiniteMode ? 'infinite' : String(state.settings.totalRounds)}
+                  onChange={(e) => {
+                    if (e.target.value === 'infinite') {
+                      socket.emit('gm:updateSettings', {
+                        code,
+                        patch: { infiniteMode: true },
+                      });
+                    } else {
+                      socket.emit('gm:updateSettings', {
+                        code,
+                        patch: { infiniteMode: false, totalRounds: Number(e.target.value) },
+                      });
+                    }
+                  }}
                   className="w-full rounded-xl bg-vinyl-950 border border-brass-400/25 px-3 py-2 font-mono text-sm text-cream-50"
                 >
+                  <option value="infinite">∞ Infini (en continu)</option>
                   {[6, 10, 12, 15, 20, 25, 30].map((n) => (
                     <option key={n} value={n}>
                       {n} titres
@@ -831,7 +845,9 @@ export const GameMaster: React.FC<GameMasterProps> = ({ code, onNavigate }) => {
               }`}
             >
               <Sliders className="w-4 h-4" />
-              Manche {round.index + 1}/{state.playlist.length}
+              {state.settings.infiniteMode
+                ? `Manche #${round.index + 1} (∞)`
+                : `Manche ${round.index + 1}/${Math.max(state.settings.totalRounds, state.playlist.length)}`}
             </button>
             <button
               onClick={() => setActiveTab('queue')}
@@ -1104,20 +1120,26 @@ export const GameMaster: React.FC<GameMasterProps> = ({ code, onNavigate }) => {
                 </button>
 
                 <button
+                  disabled={Boolean(state.isBufferingNext && round.index + 1 >= state.playlist.length)}
                   onClick={() => socket.emit('gm:nextRound', { code })}
-                  className={`py-3.5 px-4 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 transition shadow-lg ${
+                  className={`py-3.5 px-4 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 transition shadow-lg disabled:opacity-60 ${
                     round.revealed
                       ? 'bg-gradient-to-r from-jukebox-mint to-brass-400 text-vinyl-950 animate-pulse-glow'
                       : 'bg-brass-400 text-vinyl-950 hover:brightness-110'
                   }`}
                 >
-                  {round.index + 1 >= state.playlist.length ? (
+                  {!state.settings.infiniteMode &&
+                  round.index + 1 >= Math.max(state.settings.totalRounds, state.playlist.length) ? (
                     <>
                       <Trophy className="w-4 h-4" /> Afficher le Podium Final
                     </>
+                  ) : state.isBufferingNext && round.index + 1 >= state.playlist.length ? (
+                    <>Découverte du morceau suivant...</>
                   ) : (
                     <>
-                      Manche Suivante ({round.index + 2}/{state.playlist.length})
+                      {state.settings.infiniteMode
+                        ? `Manche Suivante (#${round.index + 2})`
+                        : `Manche Suivante (${round.index + 2}/${Math.max(state.settings.totalRounds, state.playlist.length)})`}
                       <SkipForward className="w-4 h-4" />
                     </>
                   )}
@@ -1199,9 +1221,25 @@ export const GameMaster: React.FC<GameMasterProps> = ({ code, onNavigate }) => {
 
               {/* Current Playlist Queue */}
               <div className="jukebox-card rounded-3xl p-4 sm:p-5">
-                <h3 className="font-display text-lg font-bold text-cream-50 mb-3">
-                  File d’attente ({state.playlist.length} morceaux)
-                </h3>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <div>
+                    <h3 className="font-display text-lg font-bold text-cream-50">
+                      File d’attente dynamique ({state.playlist.length} prêts)
+                    </h3>
+                    <p className="text-[11px] text-cream-300/70">
+                      Génération automatique continue sur Deezer & iTunes (3 manches d’avance)
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={Boolean(state.isBufferingNext)}
+                    onClick={() => socket.emit('gm:generateExtraTrack', { code })}
+                    className="px-3 py-2 rounded-xl bg-brass-500/20 border border-brass-400/40 text-xs font-bold text-brass-300 hover:bg-brass-500/30 transition flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    {state.isBufferingNext ? 'Découverte...' : '+ Générer un titre'}
+                  </button>
+                </div>
                 <div className="space-y-2 max-h-[28rem] overflow-y-auto pr-1">
                   {state.playlist.map((t, idx) => {
                     const isCurrent = idx === round.index;

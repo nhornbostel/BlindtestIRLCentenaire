@@ -130,6 +130,7 @@ export interface RoundState {
 export interface GameSettings {
   eventTitle: string;
   totalRounds: number;
+  infiniteMode: boolean; // When true, keeps generating rounds continuously until GM ends game
   pointsArtist: number;
   pointsTitle: number;
   bonusBoth: number; // Extra bonus if same player gets both (0 by default -> 1+1=2)
@@ -152,6 +153,7 @@ export interface RoomState {
     total: number;
     message: string;
   };
+  isBufferingNext?: boolean;
   screenConnected: boolean;
   gmConnected: boolean;
   gmClaimed: boolean;

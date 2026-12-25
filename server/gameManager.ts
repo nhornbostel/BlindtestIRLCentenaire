@@ -18,8 +18,10 @@ import {
   VINYL_COLORS,
   deriveDecadesFromAge,
 } from '../shared/types.js';
-import { computeTasteBreakdown, generateTargetedPlaylist } from './playlistEngine.js';
+import { computeTasteBreakdown, DynamicPlaylistSession } from './playlistEngine.js';
 import { appearanceStore } from './appearanceStore.js';
+
+const PREFETCH_AHEAD = 3; // Always keep 3 tracks buffered ahead of current round
 
 interface RoundHistoryItem {
   roundIndex: number;
@@ -38,11 +40,14 @@ interface InternalRoom {
   gmSockets: Set<string>;
   gmOwnerToken: string | null;
   countedRounds: Set<string>; // Track IDs already counted in appearanceStore for this game
+  dynamicSession: DynamicPlaylistSession | null;
+  bufferingPromise: Promise<void> | null;
 }
 
 const DEFAULT_SETTINGS: GameSettings = {
   eventTitle: 'Le Grand Blindtest',
   totalRounds: 15,
+  infiniteMode: false,
   pointsArtist: 1,
   pointsTitle: 1,
   bonusBoth: 0,
@@ -95,6 +100,8 @@ export class GameManager {
       gmSockets: new Set(),
       gmOwnerToken: null,
       countedRounds: new Set(),
+      dynamicSession: null,
+      bufferingPromise: null,
     });
 
     return state;
@@ -187,9 +194,12 @@ export class GameManager {
     }
 
     const { playlist, appearanceStats, ...rest } = s;
+    const totalTracks = s.settings.infiniteMode
+      ? playlist.length
+      : Math.max(s.settings.totalRounds, playlist.length);
     return {
       ...rest,
-      totalTracks: playlist.length,
+      totalTracks,
       currentTrack,
       history: room.history,
     };
@@ -345,29 +355,28 @@ export class GameManager {
     if (!room) return null;
     if (room.state.players.length === 0) return null;
 
+    const initialCount = room.state.settings.infiniteMode
+      ? PREFETCH_AHEAD
+      : Math.min(PREFETCH_AHEAD, room.state.settings.totalRounds);
+
     room.state.phase = 'generating';
     room.state.generationProgress = {
       current: 0,
-      total: room.state.settings.totalRounds,
-      message: 'Calcul des proportions musicales...',
+      total: initialCount,
+      message: 'Découverte dynamique en direct sur Deezer & iTunes...',
     };
     onProgress(room.state);
 
-    const { tracks, breakdown } = await generateTargetedPlaylist(
+    const breakdown = computeTasteBreakdown(
       room.state.players,
-      room.state.settings.totalRounds,
-      (current, total, message) => {
-        room.state.generationProgress = { current, total, message };
-        onProgress(room.state);
-      }
+      room.state.settings.totalRounds
     );
-
-    room.state.playlist = tracks;
+    const session = new DynamicPlaylistSession(room.state.players, breakdown);
+    room.dynamicSession = session;
     room.state.tasteBreakdown = breakdown;
-    room.state.generationProgress = undefined;
+    room.state.playlist = [];
     room.history = [];
     room.countedRounds.clear();
-    room.state.appearanceStats = appearanceStore.getStats();
 
     // Reset scores & stats for fresh game
     for (const p of room.state.players) {
@@ -375,15 +384,96 @@ export class GameManager {
       p.stats = { artistHits: 0, titleHits: 0, bothHits: 0, streak: 0, bestStreak: 0 };
     }
 
-    if (tracks.length > 0) {
+    // Generate only the first 3 tracks up-front for near-instant game startup!
+    for (let i = 0; i < initialCount; i++) {
+      room.state.generationProgress = {
+        current: i,
+        total: initialCount,
+        message: `Découverte du vinyle #${i + 1} sur Deezer / iTunes...`,
+      };
+      onProgress(room.state);
+
+      const track = await session.generateNextTrack();
+      if (track) {
+        room.state.playlist.push(track);
+      }
+    }
+
+    room.state.generationProgress = undefined;
+    room.state.appearanceStats = appearanceStore.getStats();
+
+    if (room.state.playlist.length > 0) {
       room.state.phase = 'playing';
-      room.state.currentRound = this.createRoundState(0, tracks[0].id);
+      room.state.currentRound = this.createRoundState(0, room.state.playlist[0].id);
+      // Kick off rolling background prefetch for upcoming rounds
+      this.ensureBufferAhead(code, onProgress);
     } else {
       room.state.phase = 'lobby';
       room.state.currentRound = null;
     }
 
     return room.state;
+  }
+
+  /**
+   * Keep at least PREFETCH_AHEAD upcoming tracks dynamically generated ahead of the current round.
+   * Non-blocking; broadcasts silently whenever new tracks arrive.
+   */
+  ensureBufferAhead(code: string, onUpdate?: (state: RoomState) => void): Promise<void> {
+    const room = this.getRoom(code);
+    if (!room || !room.dynamicSession || room.state.phase !== 'playing') {
+      return Promise.resolve();
+    }
+    if (room.bufferingPromise) return room.bufferingPromise;
+
+    const run = async () => {
+      try {
+        while (room.state.phase === 'playing' && room.dynamicSession && room.state.currentRound) {
+          const currentIdx = room.state.currentRound.index;
+          const desiredTotal = room.state.settings.infiniteMode
+            ? currentIdx + 1 + PREFETCH_AHEAD
+            : Math.min(room.state.settings.totalRounds, currentIdx + 1 + PREFETCH_AHEAD);
+
+          if (room.state.playlist.length >= desiredTotal) break;
+
+          room.state.isBufferingNext = true;
+          const track = await room.dynamicSession.generateNextTrack();
+          if (!track) break;
+          if (room.state.phase !== 'playing') break;
+
+          room.state.playlist.push(track);
+          onUpdate?.(room.state);
+        }
+      } finally {
+        room.state.isBufferingNext = false;
+        room.bufferingPromise = null;
+        onUpdate?.(room.state);
+      }
+    };
+
+    room.bufferingPromise = run();
+    return room.bufferingPromise;
+  }
+
+  /**
+   * Generate one extra dynamic track on demand (GM button in queue tab).
+   */
+  async generateExtraTrack(code: string): Promise<RoomState | null> {
+    const room = this.getRoom(code);
+    if (!room || !room.dynamicSession) return null;
+    room.state.isBufferingNext = true;
+    try {
+      const track = await room.dynamicSession.generateNextTrack();
+      if (track) {
+        room.state.playlist.push(track);
+        if (!room.state.settings.infiniteMode && room.state.playlist.length > room.state.settings.totalRounds) {
+          room.state.settings.totalRounds = room.state.playlist.length;
+        }
+      }
+      return room.state;
+    } finally {
+      room.state.isBufferingNext = false;
+    }
   }
 
   private createRoundState(index: number, trackId: string): RoundState {
@@ -636,7 +726,10 @@ export class GameManager {
     else room.history.unshift(item);
   }
 
-  nextRound(code: string): RoomState | null {
+  async nextRound(
+    code: string,
+    onUpdate?: (state: RoomState) => void
+  ): Promise<RoomState | null> {
     const room = this.getRoom(code);
     if (!room || !room.state.currentRound) return null;
 
@@ -652,6 +745,28 @@ export class GameManager {
     }
 
     const nextIdx = prevRound.index + 1;
+
+    // Fixed mode end check
+    if (!room.state.settings.infiniteMode && nextIdx >= room.state.settings.totalRounds && nextIdx >= room.state.playlist.length) {
+      room.state.phase = 'finished';
+      room.state.currentRound = null;
+      return room.state;
+    }
+
+    // If next track isn't buffered yet, generate it right now!
+    if (nextIdx >= room.state.playlist.length && room.dynamicSession) {
+      room.state.isBufferingNext = true;
+      onUpdate?.(room.state);
+      try {
+        const fresh = await room.dynamicSession.generateNextTrack();
+        if (fresh) {
+          room.state.playlist.push(fresh);
+        }
+      } finally {
+        room.state.isBufferingNext = false;
+      }
+    }
+
     if (nextIdx >= room.state.playlist.length) {
       room.state.phase = 'finished';
       room.state.currentRound = null;
@@ -659,6 +774,9 @@ export class GameManager {
     }
 
     room.state.currentRound = this.createRoundState(nextIdx, room.state.playlist[nextIdx].id);
+
+    // Trigger non-blocking background prefetch to keep upcoming buffer full
+    this.ensureBufferAhead(code, onUpdate);
     return room.state;
   }
 
@@ -700,6 +818,10 @@ export class GameManager {
       room.state.playlist.splice(insertAt, 0, track);
     } else {
       room.state.playlist.push(track);
+    }
+    room.dynamicSession?.registerExistingTrack(track);
+    if (!room.state.settings.infiniteMode && room.state.playlist.length > room.state.settings.totalRounds) {
+      room.state.settings.totalRounds = room.state.playlist.length;
     }
     return room.state;
   }
