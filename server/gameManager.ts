@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import type {
+  AppearanceSnapshot,
   DecadeId,
   GameSettings,
   MainScreenState,
@@ -18,6 +19,7 @@ import {
   deriveDecadesFromAge,
 } from '../shared/types.js';
 import { computeTasteBreakdown, generateTargetedPlaylist } from './playlistEngine.js';
+import { appearanceStore } from './appearanceStore.js';
 
 interface RoundHistoryItem {
   roundIndex: number;
@@ -35,6 +37,7 @@ interface InternalRoom {
   screenSockets: Set<string>;
   gmSockets: Set<string>;
   gmOwnerToken: string | null;
+  countedRounds: Set<string>; // Track IDs already counted in appearanceStore for this game
 }
 
 const DEFAULT_SETTINGS: GameSettings = {
@@ -82,6 +85,7 @@ export class GameManager {
       gmClaimed: false,
       volume: 0.85,
       createdAt: Date.now(),
+      appearanceStats: appearanceStore.getStats(),
     };
 
     this.rooms.set(code, {
@@ -90,6 +94,7 @@ export class GameManager {
       screenSockets: new Set(),
       gmSockets: new Set(),
       gmOwnerToken: null,
+      countedRounds: new Set(),
     });
 
     return state;
@@ -181,13 +186,47 @@ export class GameManager {
       }
     }
 
-    const { playlist, ...rest } = s;
+    const { playlist, appearanceStats, ...rest } = s;
     return {
       ...rest,
       totalTracks: playlist.length,
       currentTrack,
       history: room.history,
     };
+  }
+
+  refreshAppearanceStats(code: string) {
+    const room = this.getRoom(code);
+    if (!room) return;
+    room.state.appearanceStats = appearanceStore.getStats();
+  }
+
+  syncAppearanceHistory(code: string, snapshot?: Partial<AppearanceSnapshot> | null): RoomState | null {
+    const room = this.getRoom(code);
+    if (!room) return null;
+    appearanceStore.mergeSnapshot(snapshot);
+    room.state.appearanceStats = appearanceStore.getStats();
+    return room.state;
+  }
+
+  resetAppearanceHistory(code: string): RoomState | null {
+    const room = this.getRoom(code);
+    if (!room) return null;
+    appearanceStore.reset();
+    room.state.appearanceStats = appearanceStore.getStats();
+    return room.state;
+  }
+
+  private recordRoundAppearance(room: InternalRoom) {
+    const round = room.state.currentRound;
+    if (!round) return;
+    const track = room.state.playlist[round.index];
+    if (!track) return;
+    if (room.countedRounds.has(track.id)) return;
+
+    room.countedRounds.add(track.id);
+    appearanceStore.recordPlay(track.artist, track.title);
+    room.state.appearanceStats = appearanceStore.getStats();
   }
 
   updateSettings(code: string, patch: Partial<GameSettings>): RoomState | null {
@@ -327,6 +366,8 @@ export class GameManager {
     room.state.tasteBreakdown = breakdown;
     room.state.generationProgress = undefined;
     room.history = [];
+    room.countedRounds.clear();
+    room.state.appearanceStats = appearanceStore.getStats();
 
     // Reset scores & stats for fresh game
     for (const p of room.state.players) {
@@ -488,6 +529,9 @@ export class GameManager {
       timestamp: Date.now(),
     };
 
+    // Track has been cited in this round -> reduce its future appearance probability
+    this.recordRoundAppearance(room);
+
     // Auto-reveal once both artist & title have been found
     if (autoRevealOnBothFound && round.artistWinnerId && round.titleWinnerId) {
       round.revealed = true;
@@ -563,6 +607,7 @@ export class GameManager {
       }
     }
 
+    this.recordRoundAppearance(room);
     this.recordHistory(room);
     return room.state;
   }
@@ -594,6 +639,9 @@ export class GameManager {
   nextRound(code: string): RoomState | null {
     const room = this.getRoom(code);
     if (!room || !room.state.currentRound) return null;
+
+    // Count current track if it was played/cited before moving on
+    this.recordRoundAppearance(room);
 
     // Reset streaks of players who didn't score on the round that just ended
     const prevRound = room.state.currentRound;

@@ -8,7 +8,15 @@ import { fileURLToPath } from 'url';
 import { Server } from 'socket.io';
 import { GameManager } from './gameManager.js';
 import { searchTracksInteractive } from './musicApi.js';
-import type { GameSettings, ParticipantKind, MusicGenreId, DecadeId, Player, Track } from '../shared/types.js';
+import type {
+  AppearanceSnapshot,
+  GameSettings,
+  ParticipantKind,
+  MusicGenreId,
+  DecadeId,
+  Player,
+  Track,
+} from '../shared/types.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -52,6 +60,7 @@ function broadcastRoom(code: string) {
   const upper = code.toUpperCase();
   const room = gm.getRoom(upper);
   if (!room) return;
+  gm.refreshAppearanceStats(upper);
   const screenState = gm.getMainScreenState(upper);
   io.to(`gm:${upper}`).emit('gm:state', room.state);
   if (screenState) {
@@ -116,7 +125,12 @@ io.on('connection', (socket) => {
   socket.on(
     'room:join',
     (
-      payload: { code: string; role: 'screen' | 'gm'; gmToken?: string },
+      payload: {
+        code: string;
+        role: 'screen' | 'gm';
+        gmToken?: string;
+        appearanceSnapshot?: Partial<AppearanceSnapshot>;
+      },
       cb?: (res: { ok: boolean; error?: string }) => void
     ) => {
       const code = (payload?.code || '').toUpperCase().trim();
@@ -130,6 +144,10 @@ io.on('connection', (socket) => {
       if (!result.ok) {
         cb?.({ ok: false, error: result.error });
         return;
+      }
+
+      if (role === 'gm' && payload?.appearanceSnapshot) {
+        gm.syncAppearanceHistory(code, payload.appearanceSnapshot);
       }
 
       socket.join(`${role}:${code}`);
@@ -196,16 +214,29 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('gm:startGame', async (payload: { code: string }) => {
-    if (!gm.isAuthorizedGm(payload.code, socket.id)) return;
-    try {
-      await gm.generatePlaylistAndStart(payload.code, () => {
+  socket.on(
+    'gm:startGame',
+    async (payload: { code: string; appearanceSnapshot?: Partial<AppearanceSnapshot> }) => {
+      if (!gm.isAuthorizedGm(payload.code, socket.id)) return;
+      if (payload.appearanceSnapshot) {
+        gm.syncAppearanceHistory(payload.code, payload.appearanceSnapshot);
+      }
+      try {
+        await gm.generatePlaylistAndStart(payload.code, () => {
+          broadcastRoom(payload.code);
+        });
         broadcastRoom(payload.code);
-      });
-      broadcastRoom(payload.code);
-    } catch (err) {
-      console.error('Failed to generate playlist:', err);
-      gm.backToLobby(payload.code);
+      } catch (err) {
+        console.error('Failed to generate playlist:', err);
+        gm.backToLobby(payload.code);
+        broadcastRoom(payload.code);
+      }
+    }
+  );
+
+  socket.on('gm:resetAppearanceHistory', (payload: { code: string }) => {
+    if (!gm.isAuthorizedGm(payload.code, socket.id)) return;
+    if (gm.resetAppearanceHistory(payload.code)) {
       broadcastRoom(payload.code);
     }
   });

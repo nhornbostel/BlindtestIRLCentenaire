@@ -45,6 +45,27 @@ export interface Player {
   };
 }
 
+export interface AppearanceEntry {
+  artist: string;
+  title: string;
+  count: number;
+  lastPlayedAt: number;
+  appearanceRate: number; // 0..100 (%)
+}
+
+export interface AppearanceSnapshot {
+  tracks: Record<
+    string,
+    {
+      artist: string;
+      title: string;
+      count: number;
+      lastPlayedAt: number;
+    }
+  >;
+  artists: Record<string, number>;
+}
+
 export interface Track {
   id: string;
   title: string;
@@ -58,6 +79,8 @@ export interface Track {
   source: 'itunes' | 'deezer' | 'manual';
   targetReason: string; // e.g., "Variété Française • Années 80" or "Artiste favori de Lucas"
   targetPlayerNames?: string[];
+  previousPlays?: number;
+  appearanceRate?: number; // Effective selection probability weight in % (100% = never played)
 }
 
 export interface TasteBucketSummary {
@@ -127,6 +150,11 @@ export interface RoomState {
   gmClaimed: boolean;
   volume: number; // 0..1
   createdAt: number;
+  appearanceStats: {
+    totalPlayedTracks: number;
+    recentPlayed: AppearanceEntry[];
+    snapshot: AppearanceSnapshot;
+  };
 }
 
 export interface PublicTrackView {
@@ -144,7 +172,7 @@ export interface PublicTrackView {
   targetPlayerNames?: string[];
 }
 
-export interface MainScreenState extends Omit<RoomState, 'playlist'> {
+export interface MainScreenState extends Omit<RoomState, 'playlist' | 'appearanceStats'> {
   totalTracks: number;
   currentTrack: PublicTrackView | null;
   history: Array<{

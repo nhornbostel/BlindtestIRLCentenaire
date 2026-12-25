@@ -24,6 +24,8 @@ import {
   Wifi,
   Users,
   ArrowLeft,
+  History,
+  RefreshCw,
 } from 'lucide-react';
 import {
   DECADES,
@@ -31,6 +33,7 @@ import {
   PLAYER_AVATARS,
   VINYL_COLORS,
   deriveDecadesFromAge,
+  type AppearanceSnapshot,
   type DecadeId,
   type MusicGenreId,
   type ParticipantKind,
@@ -61,9 +64,31 @@ function getOrCreateGmToken(): string {
   }
 }
 
+const APPEARANCE_STORAGE_KEY = 'blindtest_appearance_history_v1';
+
+function loadAppearanceSnapshot(): Partial<AppearanceSnapshot> | undefined {
+  try {
+    const raw = localStorage.getItem(APPEARANCE_STORAGE_KEY);
+    if (!raw) return undefined;
+    return JSON.parse(raw) as Partial<AppearanceSnapshot>;
+  } catch {
+    return undefined;
+  }
+}
+
+function saveAppearanceSnapshot(snapshot?: AppearanceSnapshot) {
+  if (!snapshot) return;
+  try {
+    localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(snapshot));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export const GameMaster: React.FC<GameMasterProps> = ({ code, onNavigate }) => {
   const [state, setState] = useState<RoomState | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [showAppearanceList, setShowAppearanceList] = useState(false);
 
   // Add player form state
   const [kind, setKind] = useState<ParticipantKind>('player');
@@ -94,7 +119,7 @@ export const GameMaster: React.FC<GameMasterProps> = ({ code, onNavigate }) => {
     const join = () => {
       socket.emit(
         'room:join',
-        { code, role: 'gm', gmToken },
+        { code, role: 'gm', gmToken, appearanceSnapshot: loadAppearanceSnapshot() },
         (res: { ok: boolean; error?: string }) => {
           if (!res.ok) setError(res.error || 'Partie introuvable');
           else setError(null);
@@ -104,6 +129,9 @@ export const GameMaster: React.FC<GameMasterProps> = ({ code, onNavigate }) => {
 
     const handleState = (next: RoomState) => {
       setState(next);
+      if (next.appearanceStats?.snapshot) {
+        saveAppearanceSnapshot(next.appearanceStats.snapshot);
+      }
     };
 
     socket.on('gm:state', handleState);
@@ -693,9 +721,77 @@ export const GameMaster: React.FC<GameMasterProps> = ({ code, onNavigate }) => {
               </div>
             </div>
 
+            {/* Track Appearance Rate / Play History Card */}
+            <div className="rounded-2xl bg-vinyl-950/75 border border-brass-400/20 p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs sm:text-sm text-cream-200">
+                  <History className="w-4 h-4 text-brass-300 shrink-0" />
+                  <span>
+                    <strong>{state.appearanceStats?.totalPlayedTracks ?? 0}</strong>{' '}
+                    {(state.appearanceStats?.totalPlayedTracks ?? 0) > 1
+                      ? 'musiques déjà citées'
+                      : 'musique déjà citée'}{' '}
+                    <span className="text-cream-300/65">
+                      (probabilité réduite ×0,25 à chaque passage)
+                    </span>
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {(state.appearanceStats?.totalPlayedTracks ?? 0) > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setShowAppearanceList((v) => !v)}
+                        className="text-xs font-mono px-2.5 py-1 rounded-lg bg-vinyl-900 border border-brass-400/25 text-brass-300 hover:bg-vinyl-800 transition"
+                      >
+                        {showAppearanceList ? 'Masquer' : 'Voir taux'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          saveAppearanceSnapshot({ tracks: {}, artists: {} });
+                          socket.emit('gm:resetAppearanceHistory', { code });
+                          setShowAppearanceList(false);
+                        }}
+                        className="text-xs font-mono px-2.5 py-1 rounded-lg bg-jukebox-coral/15 border border-jukebox-coral/35 text-jukebox-coral hover:bg-jukebox-coral/25 transition flex items-center gap-1"
+                        title="Remet toutes les musiques à 100% de taux d'apparition"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        Réinitialiser
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {showAppearanceList && (state.appearanceStats?.recentPlayed?.length ?? 0) > 0 && (
+                <div className="max-h-44 overflow-y-auto space-y-1.5 pt-2 border-t border-brass-400/15 pr-1">
+                  {state.appearanceStats.recentPlayed.map((entry) => (
+                    <div
+                      key={`${entry.artist}-${entry.title}`}
+                      className="flex items-center justify-between gap-2 text-xs px-2.5 py-1.5 rounded-lg bg-vinyl-900/80"
+                    >
+                      <span className="truncate text-cream-100">
+                        <strong>{entry.artist}</strong> — {entry.title}
+                      </span>
+                      <span className="font-mono shrink-0 text-[11px] text-brass-300">
+                        {entry.count}× • taux {entry.appearanceRate}%
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <button
               disabled={state.players.length === 0}
-              onClick={() => socket.emit('gm:startGame', { code })}
+              onClick={() =>
+                socket.emit('gm:startGame', {
+                  code,
+                  appearanceSnapshot: loadAppearanceSnapshot(),
+                })
+              }
               className="w-full py-4 rounded-2xl bg-gradient-to-r from-brass-500 via-brass-400 to-jukebox-coral text-vinyl-950 font-extrabold text-base sm:text-lg shadow-[0_12px_36px_rgba(240,190,82,0.3)] hover:brightness-110 transition disabled:opacity-40 flex items-center justify-center gap-2"
             >
               <Sparkles className="w-5 h-5" />
@@ -783,6 +879,19 @@ export const GameMaster: React.FC<GameMasterProps> = ({ code, onNavigate }) => {
                       <span className="font-mono text-[11px] text-brass-300">
                         {currentTrack.year || currentTrack.decade}
                       </span>
+                      {typeof currentTrack.appearanceRate === 'number' && (
+                        <span
+                          className={`font-mono text-[10px] px-2 py-0.5 rounded ${
+                            (currentTrack.previousPlays ?? 0) > 0
+                              ? 'bg-brass-500/15 text-brass-300'
+                              : 'bg-jukebox-mint/15 text-jukebox-mint'
+                          }`}
+                        >
+                          {(currentTrack.previousPlays ?? 0) > 0
+                            ? `Déjà cité ${currentTrack.previousPlays}× • ${currentTrack.appearanceRate}%`
+                            : 'Inédit • 100%'}
+                        </span>
+                      )}
                     </div>
                     <h2 className="font-display text-xl sm:text-2xl font-black text-cream-50 leading-tight truncate">
                       {currentTrack.artist}

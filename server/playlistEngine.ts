@@ -9,6 +9,7 @@ import type {
 import { DECADES, GENRES, deriveDecadesFromAge } from '../shared/types.js';
 import { MUSIC_CATALOG, type CatalogSeed } from './musicCatalog.js';
 import { resolveTrackPreview, searchArtistTopTracks, yearToDecade } from './musicApi.js';
+import { appearanceStore, makeTrackKey, weightedShuffle } from './appearanceStore.js';
 
 interface WeightedBucket {
   key: string;
@@ -114,39 +115,45 @@ function shuffle<T>(arr: T[]): T[] {
 }
 
 /**
- * Find candidate seeds for a target (genre, decade), widening gently to nearby decades if the exact cell is sparse.
+ * Find candidate seeds for a target (genre, decade), ordered by weighted random selection
+ * so previously played songs have sharply reduced appearance probability.
  */
 function getCandidateSeedsForBucket(
   genre: MusicGenreId,
   decade: DecadeId,
   usedKeys: Set<string>
 ): CatalogSeed[] {
-  const seedKey = (s: CatalogSeed) => `${s.artist.toLowerCase()}::${s.title.toLowerCase()}`;
+  const seedKey = (s: CatalogSeed) => makeTrackKey(s.artist, s.title);
   const notUsed = (s: CatalogSeed) => !usedKeys.has(seedKey(s));
+  const seedWeight = (s: CatalogSeed) => appearanceStore.getWeight(s.artist, s.title);
 
-  // 1. Exact genre + exact decade
-  const exact = shuffle(
-    MUSIC_CATALOG.filter((s) => s.genre === genre && s.decade === decade && notUsed(s))
+  // 1. Exact genre + exact decade (weighted by appearance history)
+  const exact = weightedShuffle(
+    MUSIC_CATALOG.filter((s) => s.genre === genre && s.decade === decade && notUsed(s)),
+    seedWeight
   );
 
-  // 2. Exact genre + adjacent decades (±1, ±2)
+  // 2. Exact genre + adjacent decades (±1)
   const targetIdx = DECADE_ORDER.indexOf(decade);
-  const adjacent = shuffle(
+  const adjacent = weightedShuffle(
     MUSIC_CATALOG.filter((s) => {
       if (s.genre !== genre || s.decade === decade || !notUsed(s)) return false;
       const dIdx = DECADE_ORDER.indexOf(s.decade);
       return Math.abs(dIdx - targetIdx) <= 1;
-    })
+    }),
+    seedWeight
   );
 
   // 3. Exact genre any decade
-  const sameGenre = shuffle(
-    MUSIC_CATALOG.filter((s) => s.genre === genre && !notUsed(s) === false)
+  const sameGenre = weightedShuffle(
+    MUSIC_CATALOG.filter((s) => s.genre === genre && notUsed(s)),
+    seedWeight
   ).filter((s) => !exact.includes(s) && !adjacent.includes(s));
 
   // 4. Same decade any genre (useful for e.g. 1940s + electro edge case)
-  const sameDecade = shuffle(
-    MUSIC_CATALOG.filter((s) => s.decade === decade && s.genre !== genre && notUsed(s))
+  const sameDecade = weightedShuffle(
+    MUSIC_CATALOG.filter((s) => s.decade === decade && s.genre !== genre && notUsed(s)),
+    seedWeight
   );
 
   return [...exact, ...adjacent, ...sameGenre, ...sameDecade];
@@ -197,8 +204,11 @@ export async function generateTargetedPlaylist(
   const usedArtistsCount = new Map<string, number>();
   const tracks: Track[] = [];
 
-  const registerTrack = (artist: string, title: string) => {
-    usedKeys.add(`${artist.toLowerCase()}::${title.toLowerCase()}`);
+  const registerTrack = (artist: string, title: string, seed?: CatalogSeed) => {
+    usedKeys.add(makeTrackKey(artist, title));
+    if (seed) {
+      usedKeys.add(makeTrackKey(seed.artist, seed.title));
+    }
     const aKey = artist.toLowerCase();
     usedArtistsCount.set(aKey, (usedArtistsCount.get(aKey) || 0) + 1);
   };
@@ -217,8 +227,11 @@ export async function generateTargetedPlaylist(
     const favArtist = shuffle(player.favoriteArtists)[0];
     onProgress?.(tracks.length, totalRounds, `Recherche d’une pépite de ${favArtist}...`);
     const found = await searchArtistTopTracks(favArtist, 6);
-    const candidate = shuffle(found).find(
-      (f) => !usedKeys.has(`${f.artist.toLowerCase()}::${f.title.toLowerCase()}`)
+    const weightedFound = weightedShuffle(found, (f) =>
+      appearanceStore.getWeight(f.artist, f.title)
+    );
+    const candidate = weightedFound.find(
+      (f) => !usedKeys.has(makeTrackKey(f.artist, f.title))
     );
 
     if (candidate) {
@@ -237,6 +250,8 @@ export async function generateTargetedPlaylist(
         source: candidate.source,
         targetReason: `Artiste coup de cœur (${player.name})`,
         targetPlayerNames: [player.name],
+        previousPlays: appearanceStore.getTrackPlayCount(candidate.artist, candidate.title),
+        appearanceRate: appearanceStore.getAppearanceRatePercent(candidate.artist, candidate.title),
       });
       registerTrack(candidate.artist, candidate.title);
 
@@ -253,7 +268,7 @@ export async function generateTargetedPlaylist(
     }
   }
 
-  // Step 2: Fill each proportional (genre, decade) bucket concurrently in small batches
+  // Step 2: Fill each proportional (genre, decade) bucket
   for (const bucket of bucketQuotas) {
     if (bucket.remaining <= 0) continue;
 
@@ -272,8 +287,17 @@ export async function generateTargetedPlaylist(
       const resolved = await resolveTrackPreview(seed.artist, seed.title, seed.year);
       if (!resolved) continue;
 
-      const key = `${resolved.artist.toLowerCase()}::${resolved.title.toLowerCase()}`;
+      const key = makeTrackKey(resolved.artist, resolved.title);
       if (usedKeys.has(key)) continue;
+
+      const prevPlays = Math.max(
+        appearanceStore.getTrackPlayCount(seed.artist, seed.title),
+        appearanceStore.getTrackPlayCount(resolved.artist, resolved.title)
+      );
+      const rate = Math.min(
+        appearanceStore.getAppearanceRatePercent(seed.artist, seed.title),
+        appearanceStore.getAppearanceRatePercent(resolved.artist, resolved.title)
+      );
 
       tracks.push({
         id: crypto.randomUUID(),
@@ -288,24 +312,29 @@ export async function generateTargetedPlaylist(
         source: resolved.source,
         targetReason: reason,
         targetPlayerNames: bucket.playerNames,
+        previousPlays: prevPlays,
+        appearanceRate: rate,
       });
-      registerTrack(resolved.artist, resolved.title);
+      registerTrack(resolved.artist, resolved.title, seed);
       filled += 1;
     }
   }
 
   // Step 3: Safety backfill if any API lookups failed and we have fewer tracks than requested
   if (tracks.length < totalRounds) {
-    const fallbackSeeds = shuffle(MUSIC_CATALOG);
+    const fallbackSeeds = weightedShuffle(MUSIC_CATALOG, (s) =>
+      appearanceStore.getWeight(s.artist, s.title)
+    );
     for (const seed of fallbackSeeds) {
       if (tracks.length >= totalRounds) break;
-      const seedKey = `${seed.artist.toLowerCase()}::${seed.title.toLowerCase()}`;
+      const seedKey = makeTrackKey(seed.artist, seed.title);
       if (usedKeys.has(seedKey)) continue;
       if ((usedArtistsCount.get(seed.artist.toLowerCase()) || 0) >= 2) continue;
 
       onProgress?.(tracks.length, totalRounds, `Complément de la playlist...`);
       const resolved = await resolveTrackPreview(seed.artist, seed.title, seed.year);
       if (!resolved) continue;
+      if (usedKeys.has(makeTrackKey(resolved.artist, resolved.title))) continue;
 
       tracks.push({
         id: crypto.randomUUID(),
@@ -319,8 +348,10 @@ export async function generateTargetedPlaylist(
         artworkUrl: resolved.artworkUrl,
         source: resolved.source,
         targetReason: `${getGenreLabel(seed.genre)} • ${getDecadeLabel(seed.decade)}`,
+        previousPlays: appearanceStore.getTrackPlayCount(seed.artist, seed.title),
+        appearanceRate: appearanceStore.getAppearanceRatePercent(seed.artist, seed.title),
       });
-      registerTrack(resolved.artist, resolved.title);
+      registerTrack(resolved.artist, resolved.title, seed);
     }
   }
 
