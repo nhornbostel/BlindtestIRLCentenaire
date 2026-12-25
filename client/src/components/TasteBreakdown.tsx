@@ -45,7 +45,8 @@ export const TasteBreakdown: React.FC<TasteBreakdownProps> = ({ buckets, compact
                   style={{ backgroundColor: g?.color || '#f0be52' }}
                 />
                 <span className="truncate text-cream-100 font-medium">
-                  {g?.emoji} {g?.shortLabel} • <span className="text-cream-300">{d?.label}</span>
+                  {g?.emoji} {g?.shortLabel} •{' '}
+                  <span className="text-cream-300">{g?.timeless ? 'Intemporel' : d?.label}</span>
                 </span>
               </div>
               <div className="flex items-center gap-1.5 shrink-0 font-mono">

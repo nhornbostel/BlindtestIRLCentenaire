@@ -359,12 +359,19 @@ function guessGenreFromText(text: string): MusicGenreId {
   const s = text.toLowerCase();
   if (s.includes('metal') || s.includes('hard rock')) return 'metal';
   if (s.includes('rock') || s.includes('alternative')) return 'rock';
-  if (s.includes('hip-hop') || s.includes('rap') || s.includes('r&b')) return 'rap_rnb';
-  if (s.includes('electronic') || s.includes('dance') || s.includes('house')) return 'electro';
-  if (s.includes('jazz') || s.includes('blues') || s.includes('soul')) return 'jazz_soul';
+  if (s.includes('hip-hop') || s.includes('rap')) return 'rap_hiphop';
+  if (s.includes('r&b') || s.includes('soul')) return 'rnb_soul';
+  if (s.includes('electronic') || s.includes('dance') || s.includes('house') || s.includes('techno')) return 'electro';
+  if (s.includes('classical') || s.includes('opera') || s.includes('classique')) return 'classique';
+  if (s.includes('jazz') || s.includes('blues') || s.includes('swing')) return 'jazz_blues';
+  if (s.includes('country') || s.includes('folk')) return 'country_folk';
   if (s.includes('french') || s.includes('chanson') || s.includes('variété')) return 'variete_fr';
-  if (s.includes('soundtrack') || s.includes('anime') || s.includes('disney')) return 'films_series';
-  if (s.includes('reggae') || s.includes('latin')) return 'reggae_latino';
+  if (s.includes('anime') || s.includes('disney') || s.includes('children')) return 'dessins_animes';
+  if (s.includes('video game') || s.includes('gaming')) return 'jeux_video';
+  if (s.includes('musical') || s.includes('broadway')) return 'comedies_musicales';
+  if (s.includes('soundtrack') || s.includes('film') || s.includes('tv')) return 'films_series';
+  if (s.includes('reggae') || s.includes('dub')) return 'reggae';
+  if (s.includes('latin') || s.includes('salsa')) return 'latino_soleil';
   if (s.includes('disco') || s.includes('funk')) return 'disco_funk';
   return 'pop_intl';
 }

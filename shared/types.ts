@@ -1,15 +1,22 @@
 export type MusicGenreId =
   | 'variete_fr'
+  | 'retro_chanson'
   | 'pop_intl'
   | 'rock'
-  | 'disco_funk'
-  | 'rap_rnb'
-  | 'electro'
   | 'metal'
-  | 'retro_chanson'
-  | 'jazz_soul'
+  | 'rap_hiphop'
+  | 'rnb_soul'
+  | 'disco_funk'
+  | 'electro'
+  | 'jazz_blues'
+  | 'classique'
   | 'films_series'
-  | 'reggae_latino';
+  | 'dessins_animes'
+  | 'jeux_video'
+  | 'reggae'
+  | 'latino_soleil'
+  | 'country_folk'
+  | 'comedies_musicales';
 
 export type DecadeId =
   | '1940s'
@@ -192,20 +199,28 @@ export interface GenreMeta {
   shortLabel: string;
   emoji: string;
   color: string;
+  timeless?: boolean;
 }
 
 export const GENRES: GenreMeta[] = [
   { id: 'variete_fr', label: 'Variété & Chanson Française', shortLabel: 'Variété FR', emoji: '🇫🇷', color: '#f0be52' },
+  { id: 'retro_chanson', label: 'Rétro, Yéyé & Guinguette (40s-60s)', shortLabel: 'Rétro/Yéyé', emoji: '📻', color: '#fbbf24' },
   { id: 'pop_intl', label: 'Pop & Tubes Internationaux', shortLabel: 'Pop', emoji: '✨', color: '#ff6b8b' },
   { id: 'rock', label: 'Rock & Classic Rock', shortLabel: 'Rock', emoji: '🎸', color: '#ff5a36' },
-  { id: 'disco_funk', label: 'Disco, Funk & Dancefloor', shortLabel: 'Disco/Funk', emoji: '🪩', color: '#c084fc' },
-  { id: 'rap_rnb', label: 'Rap, Hip-Hop & R&B', shortLabel: 'Rap/R&B', emoji: '🎤', color: '#38bdf8' },
-  { id: 'electro', label: 'Électro, House & Club', shortLabel: 'Électro', emoji: '🎛️', color: '#38d9a9' },
   { id: 'metal', label: 'Métal & Hard Rock', shortLabel: 'Métal', emoji: '🤘', color: '#94a3b8' },
-  { id: 'retro_chanson', label: 'Rétro, Yéyé & Guinguette (40s-60s)', shortLabel: 'Rétro/Yéyé', emoji: '📻', color: '#fbbf24' },
-  { id: 'jazz_soul', label: 'Jazz, Soul & Blues', shortLabel: 'Jazz/Soul', emoji: '🎷', color: '#fb923c' },
-  { id: 'films_series', label: 'Films, Séries & Dessins Animés', shortLabel: 'Ciné/TV', emoji: '🎬', color: '#a78bfa' },
-  { id: 'reggae_latino', label: 'Reggae, Latino & Soleil', shortLabel: 'Soleil/Latino', emoji: '☀️', color: '#4ade80' },
+  { id: 'rap_hiphop', label: 'Rap & Hip-Hop', shortLabel: 'Rap / Hip-Hop', emoji: '🎤', color: '#38bdf8' },
+  { id: 'rnb_soul', label: 'R&B & Soul', shortLabel: 'R&B / Soul', emoji: '💜', color: '#e879f9' },
+  { id: 'disco_funk', label: 'Disco & Funk', shortLabel: 'Disco / Funk', emoji: '🪩', color: '#c084fc' },
+  { id: 'electro', label: 'Électro, House & Techno', shortLabel: 'Électro', emoji: '🎛️', color: '#38d9a9' },
+  { id: 'jazz_blues', label: 'Jazz, Blues & Swing', shortLabel: 'Jazz / Blues', emoji: '🎷', color: '#fb923c' },
+  { id: 'classique', label: 'Musique Classique & Opéra', shortLabel: 'Classique', emoji: '🎻', color: '#fde68a', timeless: true },
+  { id: 'films_series', label: 'Films & Séries TV', shortLabel: 'Films / Séries', emoji: '🎬', color: '#a78bfa' },
+  { id: 'dessins_animes', label: 'Dessins Animés, Disney & Anime', shortLabel: 'Disney / Anime', emoji: '🏰', color: '#f472b6' },
+  { id: 'jeux_video', label: 'Musiques de Jeux Vidéo', shortLabel: 'Jeux Vidéo', emoji: '🎮', color: '#22d3ee' },
+  { id: 'reggae', label: 'Reggae & Dub', shortLabel: 'Reggae', emoji: '🟢', color: '#4ade80' },
+  { id: 'latino_soleil', label: 'Latino, Salsa & Soleil', shortLabel: 'Latino / Soleil', emoji: '☀️', color: '#facc15' },
+  { id: 'country_folk', label: 'Country & Folk', shortLabel: 'Country / Folk', emoji: '🤠', color: '#d97706' },
+  { id: 'comedies_musicales', label: 'Comédies Musicales', shortLabel: 'Comédies Mus.', emoji: '🎭', color: '#fb7185' },
 ];
 
 export const DECADES: { id: DecadeId; label: string; startYear: number; endYear: number }[] = [

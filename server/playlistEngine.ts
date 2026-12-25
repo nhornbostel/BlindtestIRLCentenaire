@@ -25,6 +25,15 @@ function getGenreLabel(id: MusicGenreId): string {
   return GENRES.find((g) => g.id === id)?.shortLabel || id;
 }
 
+function isTimelessGenre(id: MusicGenreId): boolean {
+  return Boolean(GENRES.find((g) => g.id === id)?.timeless);
+}
+
+function formatBucketReason(genre: MusicGenreId, decade: DecadeId): string {
+  if (isTimelessGenre(genre)) return `${getGenreLabel(genre)} • Intemporel`;
+  return `${getGenreLabel(genre)} • ${getDecadeLabel(decade)}`;
+}
+
 function getDecadeLabel(id: DecadeId): string {
   return DECADES.find((d) => d.id === id)?.label || id;
 }
@@ -281,7 +290,7 @@ export async function generateTargetedPlaylist(
       // Avoid repeating the same artist more than twice in the same game
       if ((usedArtistsCount.get(seed.artist.toLowerCase()) || 0) >= 2) continue;
 
-      const reason = `${getGenreLabel(bucket.genre)} • ${getDecadeLabel(bucket.decade)}`;
+      const reason = formatBucketReason(bucket.genre, bucket.decade);
       onProgress?.(tracks.length, totalRounds, `Sélection : ${reason}...`);
 
       const resolved = await resolveTrackPreview(seed.artist, seed.title, seed.year);
@@ -347,7 +356,7 @@ export async function generateTargetedPlaylist(
         previewUrl: resolved.previewUrl,
         artworkUrl: resolved.artworkUrl,
         source: resolved.source,
-        targetReason: `${getGenreLabel(seed.genre)} • ${getDecadeLabel(seed.decade)}`,
+        targetReason: formatBucketReason(seed.genre, seed.decade),
         previousPlays: appearanceStore.getTrackPlayCount(seed.artist, seed.title),
         appearanceRate: appearanceStore.getAppearanceRatePercent(seed.artist, seed.title),
       });
